@@ -22,11 +22,12 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .switch { display: flex; padding: 4px; border-radius: 10px; background: var(--surface); }
 .switch button { flex: 1; padding: 9px; border-radius: 7px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 1.4px; color: var(--muted); }
 .switch button[aria-selected="true"] { background: var(--deck-black); color: var(--ivory); }
-.deck { width: 100%; aspect-ratio: 1; border-radius: 16px; background: var(--deck-black); border: 1px solid #2c2830; position: relative; overflow: hidden; box-shadow: 0 0 0 1px #2c2830, 0 18px 60px #0008, 0 0 120px color-mix(in srgb, var(--glow, #e98c78) 28%, transparent); }
+.deck { width: 100%; aspect-ratio: 1; border-radius: 16px; background: var(--deck-black); border: 1px solid #2c2830; position: relative; overflow: hidden; touch-action: pan-y; box-shadow: 0 0 0 1px #2c2830, 0 18px 60px #0008, 0 0 120px color-mix(in srgb, var(--glow, #e98c78) 28%, transparent); }
 .mat { position: absolute; inset: 6%; border-radius: 50%; background: #1a171d; border: 1px solid #252129; }
 .light { position: absolute; top: 25px; left: 25px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 14px 3px #ff9a5c55; opacity: 0.25; transition: opacity var(--tone-duration) ease; }
 .deck[data-playing="true"] .light { opacity: 1; }
 .speed { position: absolute; left: 20px; bottom: 16px; font-family: var(--font-mono); font-size: 9px; letter-spacing: 1.2px; color: var(--muted); }
+.disc-stage { position: absolute; inset: 0; z-index: 1; will-change: transform, opacity; pointer-events: none; }
 .disc { position: absolute; left: 50%; top: 50%; width: 82.5%; aspect-ratio: 1; margin: -41.25% 0 0 -41.25%; border-radius: 50%; border: 1px solid #3a333f; display: grid; place-items: center; will-change: transform; }
 .grooves { position: absolute; inset: 4%; border-radius: 50%; background: repeating-radial-gradient(circle, transparent 0 6px, #312b36 6px 7px); pointer-events: none; }
 .label { position: absolute; left: 50%; top: 50%; width: 35%; aspect-ratio: 1; margin: -17.5% 0 0 -17.5%; border-radius: 50%; border: 1px solid #f2ece455; display: grid; place-items: center; text-align: center; padding: 18% 8% 8%; overflow: hidden; }
@@ -44,7 +45,6 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .disc-pos { font-family: var(--font-mono); font-size: 10px; letter-spacing: 1.4px; color: var(--coral); }
 .title { font-family: var(--font-serif); font-size: 21px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .artist { font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cover { width: 58px; height: 58px; border-radius: 4px; flex: none; object-fit: cover; background: linear-gradient(150deg, #1b2a4a 0%, #3a2740 55%, #e98c78 100%); }
 .seek { display: flex; flex-direction: column; gap: 8px; }
 .seek input { width: 100%; height: 3px; appearance: none; border-radius: 2px; background: linear-gradient(to right, var(--coral) var(--pct, 0%), #3a333f var(--pct, 0%)); cursor: pointer; }
 .seek input::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ivory); }
@@ -56,6 +56,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .tilt-btn { font-family: var(--font-mono); font-size: 9px; letter-spacing: 1px; color: var(--coral); }
 .cover-glow { position: absolute; inset: -18%; border-radius: 30px; background: center/cover no-repeat; filter: blur(28px) saturate(1.5); opacity: 0.55; z-index: 0; pointer-events: none; }
 .mat, .disc, .tonearm-base, .tonearm, .speed, .light { z-index: 1; }
+.disc-stage .disc { z-index: auto; }
 .deck::after { content: ""; position: absolute; inset: 0; border-radius: 16px; pointer-events: none; z-index: 2; background: radial-gradient(circle at calc(50% + var(--tilt-x, 0px)) calc(35% + var(--tilt-y, 0px)), #ffffff14, transparent 55%); }
 .notice { padding: 10px 12px; border-radius: 8px; background: #2a252e; border: 1px solid #3a333f; font-family: var(--font-mono); font-size: 10px; color: var(--ivory); }
 .catalog-view { display: flex; flex-direction: column; gap: 14px; padding-bottom: 30px; }

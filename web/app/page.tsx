@@ -31,7 +31,10 @@ export default function Home() {
   const [view, setView] = useState<"catalog" | "queue" | "player">("player");
   const [tracks, setTracks] = useState<Track[]>(DUMMY_TRACKS);
   const [results, setResults] = useState<Track[]>([]);
-  const [queue, setQueue] = useState<Track[]>([]);
+  const [queue, setQueue] = useState<Track[]>(() => {
+    if (typeof window === "undefined") return [];
+    try { return JSON.parse(localStorage.getItem("platter-queue") || "[]") as Track[]; } catch { return []; }
+  });
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [elapsed, setElapsed] = useState(102000);
@@ -46,12 +49,31 @@ export default function Home() {
   const [clientId, setClientId] = useState("");
   const [origin, setOrigin] = useState("");
   const [pollPaused, setPollPaused] = useState(false);
+  const track = tracks[index] || tracks[0];
   const discRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const swapDirRef = useRef<-1 | 1>(1);
+  const prevUriRef = useRef(track?.uri);
+  const swipeRef = useRef<{ x: number; y: number } | null>(null);
   const spinRef = useRef<Animation | null>(null);
   const spinRateRef = useRef(0);
   const tracksRef = useRef(tracks);
+  const queueRef = useRef(queue);
+  const elapsedRef = useRef(elapsed);
   useEffect(() => { tracksRef.current = tracks; }, [tracks]);
-  const track = tracks[index] || tracks[0];
+  useEffect(() => {
+    queueRef.current = queue;
+    if (!session.connected) localStorage.setItem("platter-queue", JSON.stringify(queue));
+  }, [queue, session.connected]);
+  useEffect(() => { elapsedRef.current = elapsed; }, [elapsed]);
+
+  const playQueued = useCallback((t: Track) => {
+    setTracks((prev) => [t, ...prev.filter((x) => x.uri !== t.uri)]);
+    setIndex(0);
+    setElapsed(0);
+    setPlaying(true);
+    setNoDevice(false);
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -105,18 +127,34 @@ export default function Home() {
     }
   }, [session.connected, pollPaused]);
 
+  const syncQueue = useCallback(async () => {
+    if (!session.connected || pollPaused) return;
+    try {
+      const data = await api<{ queue: Track[] }>("/api/spotify/queue");
+      setQueue(data.queue || []);
+    } catch (e) {
+      const err = e as Error & { status?: number };
+      if (err.status === 401) setSession((s) => ({ ...s, connected: false }));
+      else if (err.status === 429) {
+        if (err.message === "quota_exceeded") { setPollPaused(true); setNotice("Spotify quota exceeded for now. Pausing sync until you reload."); }
+      }
+    }
+  }, [session.connected, pollPaused]);
+
+  const syncAll = useCallback(() => { void syncPlayback(); void syncQueue(); }, [syncPlayback, syncQueue]);
+
   useEffect(() => {
     void (async () => { await refreshSession(); })();
   }, [refreshSession]);
 
   useEffect(() => {
     if (!session.connected) return;
-    void (async () => { await syncPlayback(); })();
-    const id = setInterval(() => { if (document.visibilityState === "visible" && !pollPaused) void syncPlayback(); }, 4000);
-    const onVis = () => { if (document.visibilityState === "visible" && !pollPaused) void syncPlayback(); };
+    void (async () => { await syncPlayback(); await syncQueue(); })();
+    const id = setInterval(() => { if (document.visibilityState === "visible" && !pollPaused) syncAll(); }, 4000);
+    const onVis = () => { if (document.visibilityState === "visible" && !pollPaused) syncAll(); };
     document.addEventListener("visibilitychange", onVis);
     return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
-  }, [session.connected, syncPlayback, pollPaused]);
+  }, [session.connected, syncAll, syncPlayback, syncQueue, pollPaused]);
 
   useEffect(() => {
     if (!session.connected) return;
@@ -133,17 +171,37 @@ export default function Home() {
   useEffect(() => {
     if (!playing) return;
     const id = setInterval(() => {
-      setElapsed((e) => {
-        const dur = track?.durationMs || 1;
-        if (e + 1000 >= dur) {
-          if (!session.connected) { setIndex((i) => (i + 1) % tracks.length); return 0; }
-          return dur;
-        }
-        return e + 1000;
-      });
+      const dur = track?.durationMs || 1;
+      if (elapsedRef.current + 1000 >= dur) {
+        if (!session.connected) {
+          const next = queueRef.current[0];
+          if (next) { setQueue((q) => q.slice(1)); playQueued(next); }
+          else setIndex((i) => (i + 1) % tracksRef.current.length);
+          setElapsed(0);
+        } else setElapsed(dur);
+      } else setElapsed((e) => e + 1000);
     }, 1000);
     return () => clearInterval(id);
-  }, [playing, session.connected, track?.durationMs, tracks.length]);
+  }, [playing, session.connected, track?.durationMs, playQueued]);
+
+  useEffect(() => {
+    const uri = track?.uri;
+    if (uri === prevUriRef.current) return;
+    prevUriRef.current = uri;
+    const stage = stageRef.current;
+    if (!stage || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dir = swapDirRef.current;
+    const anim = stage.animate(
+      [
+        { transform: "translateX(0) scale(1)", opacity: 1, offset: 0 },
+        { transform: `translateX(${dir * 75}%) scale(0.92) rotate(${dir * 12}deg)`, opacity: 0, offset: 0.45 },
+        { transform: `translateX(${-dir * 75}%) scale(0.92) rotate(${-dir * 12}deg)`, opacity: 0, offset: 0.55 },
+        { transform: "translateX(0) scale(1)", opacity: 1, offset: 1 },
+      ],
+      { duration: 420, easing: "ease-in-out" }
+    );
+    return () => anim.cancel();
+  }, [track?.uri]);
 
   useEffect(() => {
     const disc = discRef.current;
@@ -224,19 +282,37 @@ export default function Home() {
   };
 
   const onSkip = async (dir: -1 | 1) => {
+    swapDirRef.current = dir;
     if (!session.connected) {
-      setIndex((i) => (i + dir + tracks.length) % tracks.length);
+      if (dir === 1 && queueRef.current.length > 0) {
+        const next = queueRef.current[0];
+        setQueue((q) => q.slice(1));
+        playQueued(next);
+      } else setIndex((i) => (i + dir + tracks.length) % tracks.length);
       setElapsed(0);
       return;
     }
     setBusy(true);
     try {
       await api(dir === 1 ? "/api/spotify/next" : "/api/spotify/previous", { method: "POST" });
-      setTimeout(() => void syncPlayback(), 500);
+      setTimeout(syncAll, 500);
     } catch (e) {
       const err = e as Error & { status?: number };
       if (err.status === 404) setNoDevice(true);
     } finally { setBusy(false); }
+  };
+
+  const onSwipe = (dir: -1 | 1) => { if (!busy) void onSkip(dir); };
+
+  const onPointerDown = (e: React.PointerEvent) => { swipeRef.current = { x: e.clientX, y: e.clientY }; };
+  const onPointerUp = (e: React.PointerEvent) => {
+    const start = swipeRef.current;
+    swipeRef.current = null;
+    if (!start) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    onSwipe(dx > 0 ? -1 : 1);
   };
 
   const onSeek = async (ms: number) => {
@@ -302,7 +378,19 @@ export default function Home() {
     } finally { setBusy(false); }
   };
 
-  const addToQueue = (t: Track) => {
+  const addToQueue = async (t: Track) => {
+    if (session.connected && t.uri.startsWith("spotify:")) {
+      try {
+        await api("/api/spotify/queue", { method: "POST", body: JSON.stringify({ uri: t.uri }) });
+        await syncQueue();
+        setNotice(`Added to queue: ${t.title}`);
+      } catch (e) {
+        const err = e as Error & { status?: number };
+        if (err.status === 404) setNoDevice(true);
+        else setNotice("Couldn't add to Spotify queue. Make sure Spotify is open.");
+      }
+      return;
+    }
     setQueue((q) => [...q, t]);
     setNotice(`Added to queue: ${t.title}`);
   };
@@ -439,8 +527,9 @@ export default function Home() {
           <section className="panel">
             <div className="panel-head">
               <span className="panel-title">UP NEXT</span>
-              {queue.length > 0 && <button className="text-btn" onClick={() => setQueue([])}>CLEAR</button>}
+              {!session.connected && queue.length > 0 && <button className="text-btn" onClick={() => setQueue([])}>CLEAR</button>}
             </div>
+            {session.connected && <p className="muted">Synced with Spotify. Add from Search or Crate; reorder in Spotify.</p>}
             {queue.length === 0 ? <p className="muted">Queue is empty. Add songs from Search or Crate.</p> : (
               <div className="list">
                 {queue.map((t, i) => (
@@ -450,10 +539,12 @@ export default function Home() {
                       <span className="list-meta">{t.artist}</span>
                     </div>
                     <div className="row-actions">
-                      <button className="small-btn" onClick={() => { const next = queue[i]; setQueue((q) => q.filter((_, j) => j !== i)); void playList([next], 0); }}>PLAY</button>
-                      <button className="small-btn ghost" onClick={() => moveInQueue(i, -1)}>↑</button>
-                      <button className="small-btn ghost" onClick={() => moveInQueue(i, 1)}>↓</button>
-                      <button className="small-btn ghost" onClick={() => removeFromQueue(i)}>✕</button>
+                      <button className="small-btn" onClick={() => { const rest = queue.slice(i); if (!session.connected) setQueue([]); void playList(rest, 0); }}>PLAY</button>
+                      {!session.connected && <>
+                        <button className="small-btn ghost" onClick={() => moveInQueue(i, -1)}>↑</button>
+                        <button className="small-btn ghost" onClick={() => moveInQueue(i, 1)}>↓</button>
+                        <button className="small-btn ghost" onClick={() => removeFromQueue(i)}>✕</button>
+                      </>}
                     </div>
                   </div>
                 ))}
@@ -473,15 +564,17 @@ export default function Home() {
             </div>
           )}
 
-          <div className="deck" data-playing={playing} style={{ "--glow": track?.coverUrl ? "var(--amber)" : "var(--coral)" } as React.CSSProperties}>
+          <div className="deck" data-playing={playing} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => { swipeRef.current = null; }} style={{ "--glow": track?.coverUrl ? "var(--amber)" : "var(--coral)" } as React.CSSProperties}>
             <div className="mat" />
             <div className="light" aria-hidden="true" />
             {track?.coverUrl && <div className="cover-glow" aria-hidden="true" style={{ backgroundImage: `url("${track.coverUrl}")` }} />}
             <span className="speed">33⅓ RPM</span>
-            <div className="disc" ref={discRef} style={{ background: "radial-gradient(circle, #221E26 0%, #221E26 58%, #19161d 100%)" }}>
-              <div className="grooves" />
-              <div className="label" style={{ background: track?.coverUrl ? `center/cover url("${track.coverUrl}")` : "#E98C78" }}>
-                <div className="spindle" />
+            <div className="disc-stage" ref={stageRef}>
+              <div className="disc" ref={discRef} style={{ background: "radial-gradient(circle, #221E26 0%, #221E26 58%, #19161d 100%)" }}>
+                <div className="grooves" />
+                <div className="label" style={{ background: track?.coverUrl ? `center/cover url("${track.coverUrl}")` : "#E98C78" }}>
+                  <div className="spindle" />
+                </div>
               </div>
             </div>
             <div className="tonearm-base" />
@@ -510,12 +603,6 @@ export default function Home() {
               <span className="title">{track?.title}</span>
               <span className="artist">{track?.artist}</span>
             </div>
-            {track?.coverUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img className="cover" src={track.coverUrl} alt={`${track.album} cover`} />
-            ) : (
-              <div className="cover" role="img" aria-label="Album cover placeholder" />
-            )}
           </div>
 
           <div className="seek">

@@ -86,6 +86,26 @@ export async function searchTracks(query: string): Promise<Track[]> {
   return (data.tracks?.items || []).map(mapTrack);
 }
 
+export async function getQueue(): Promise<{ currentlyPlaying: Track | null; queue: Track[] }> {
+  const out = await spotifyFetch("/me/player/queue");
+  if (!out.ok || !out.res) fail(out);
+  const data = (await out.res.json()) as {
+    currently_playing?: SpotifyTrack | null;
+    queue?: SpotifyTrack[];
+  };
+  return {
+    currentlyPlaying: data.currently_playing ? mapTrack(data.currently_playing) : null,
+    queue: (data.queue || []).map(mapTrack),
+  };
+}
+
+export async function addToQueue(uri: string, deviceId?: string | null): Promise<void> {
+  const params = new URLSearchParams({ uri });
+  if (deviceId) params.set("device_id", deviceId);
+  const out = await spotifyFetch(`/me/player/queue?${params.toString()}`, { method: "POST" });
+  if (!out.ok) fail(out);
+}
+
 export async function getPlayback(): Promise<PlaybackState | null> {
   const out = await spotifyFetch("/me/player");
   if (!out.ok || !out.res) {
